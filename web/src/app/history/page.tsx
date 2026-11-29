@@ -2,16 +2,33 @@
 
 import { useEffect, useState } from "react";
 import { SAMPLE_CLASSES } from "@/components/SampleTiles";
-import { ApiError, deletePrediction, listPredictions, type PredictionPage } from "@/lib/api";
+import {
+  ApiError,
+  deletePrediction,
+  exportPredictionsCsv,
+  listPredictions,
+  type PredictionPage,
+} from "@/lib/api";
 import { LABEL_COLORS, formatTime, percent, prettyLabel } from "@/lib/format";
 
 const PAGE_SIZE = 10;
+
+// Save a blob through a temporary <a download> link (no extra library needed).
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url); // giải phóng bộ nhớ sau khi trigger download
+}
 
 export default function HistoryPage() {
   const [page, setPage] = useState<PredictionPage | null>(null);
   const [offset, setOffset] = useState(0);
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   // bump to refetch the current page (e.g. after a delete)
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -43,6 +60,21 @@ export default function HistoryPage() {
     }
   }
 
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      // exports every page matching the current filter, not just the visible one
+      const blob = await exportPredictionsCsv(label || undefined);
+      const day = new Date().toISOString().slice(0, 10);
+      saveBlob(blob, `terrasense_history${label ? `_${label}` : ""}_${day}.csv`);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const total = page?.total ?? 0;
   const lastPage = Math.max(Math.ceil(total / PAGE_SIZE) - 1, 0);
   const current = Math.floor(offset / PAGE_SIZE);
@@ -54,21 +86,30 @@ export default function HistoryPage() {
           <h1 className="text-2xl font-semibold">History</h1>
           <p className="mt-1 text-zinc-500">{total} predictions stored</p>
         </div>
-        <select
-          value={label}
-          onChange={(e) => {
-            setLabel(e.target.value);
-            setOffset(0); // đổi filter thì quay về trang đầu
-          }}
-          className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm"
-        >
-          <option value="">All labels</option>
-          {SAMPLE_CLASSES.map((name) => (
-            <option key={name} value={name}>
-              {prettyLabel(name)}
-            </option>
-          ))}
-        </select>
+        <div className="flex items-center gap-3">
+          <select
+            value={label}
+            onChange={(e) => {
+              setLabel(e.target.value);
+              setOffset(0); // đổi filter thì quay về trang đầu
+            }}
+            className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm"
+          >
+            <option value="">All labels</option>
+            {SAMPLE_CLASSES.map((name) => (
+              <option key={name} value={name}>
+                {prettyLabel(name)}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={exportCsv}
+            disabled={exporting || total === 0}
+            className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm disabled:opacity-40"
+          >
+            {exporting ? "Exporting..." : "Export CSV"}
+          </button>
+        </div>
       </div>
 
       {error && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}

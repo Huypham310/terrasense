@@ -3,6 +3,7 @@ import {
   API_URL,
   ApiError,
   deletePrediction,
+  exportPredictionsCsv,
   listPredictions,
   predict,
   predictBatch,
@@ -91,6 +92,26 @@ describe("api client", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err.status).toBe(0);
     expect(err.message).toContain("Can't reach the API");
+  });
+
+  it("downloads the csv export, passing the label filter", async () => {
+    const csv = new Blob(["id,filename\r\n"], { type: "text/csv" });
+    const fetch = mockFetch({ blob: async () => csv });
+    await expect(exportPredictionsCsv("Forest")).resolves.toBe(csv);
+    expect(fetch.mock.calls[0][0]).toBe(`${API_URL}/predictions/export.csv?label=Forest`);
+
+    await exportPredictionsCsv();
+    expect(fetch.mock.calls[1][0]).toBe(`${API_URL}/predictions/export.csv`);
+  });
+
+  it("raises ApiError when the csv export fails", async () => {
+    mockFetch({
+      ok: false,
+      status: 500,
+      statusText: "Internal Server Error",
+      json: async () => ({}),
+    });
+    await expect(exportPredictionsCsv()).rejects.toMatchObject({ status: 500 });
   });
 
   it("handles 204 responses without parsing a body", async () => {
