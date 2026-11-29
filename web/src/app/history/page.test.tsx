@@ -1,11 +1,22 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { deletePrediction, listPredictions, type Prediction } from "@/lib/api";
+import {
+  ApiError,
+  deletePrediction,
+  exportPredictionsCsv,
+  listPredictions,
+  type Prediction,
+} from "@/lib/api";
 import HistoryPage from "./page";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, listPredictions: vi.fn(), deletePrediction: vi.fn() };
+  return {
+    ...actual,
+    listPredictions: vi.fn(),
+    deletePrediction: vi.fn(),
+    exportPredictionsCsv: vi.fn(),
+  };
 });
 
 function row(id: number, label = "Forest"): Prediction {
@@ -25,6 +36,8 @@ afterEach(() => {
   cleanup();
   vi.mocked(listPredictions).mockReset();
   vi.mocked(deletePrediction).mockReset();
+  vi.mocked(exportPredictionsCsv).mockReset();
+  vi.restoreAllMocks();
 });
 
 it("lists predictions and pages forward", async () => {
@@ -75,4 +88,44 @@ it("shows an empty state", async () => {
   vi.mocked(listPredictions).mockResolvedValue({ items: [], total: 0, limit: 10, offset: 0 });
   render(<HistoryPage />);
   expect(await screen.findByText(/Nothing here yet/)).toBeDefined();
+});
+
+it("exports csv for the current filter and triggers a download", async () => {
+  vi.mocked(listPredictions).mockResolvedValue({ items: [row(1)], total: 1, limit: 10, offset: 0 });
+  const blob = new Blob(["id\r\n"], { type: "text/csv" });
+  vi.mocked(exportPredictionsCsv).mockResolvedValue(blob);
+  // jsdom doesn't implement object URLs, so stub them
+  const create = vi.fn(() => "blob:fake");
+  const revoke = vi.fn();
+  Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+  render(<HistoryPage />);
+  await screen.findByText("tile_1.png");
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "River" } });
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(exportPredictionsCsv).toHaveBeenCalledWith("River");
+  expect(create).toHaveBeenCalledWith(blob);
+  expect(revoke).toHaveBeenCalledWith("blob:fake");
+});
+
+it("disables the export button when there is nothing to export", async () => {
+  vi.mocked(listPredictions).mockResolvedValue({ items: [], total: 0, limit: 10, offset: 0 });
+  render(<HistoryPage />);
+  await screen.findByText(/Nothing here yet/);
+  const button = screen.getByRole("button", { name: "Export CSV" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+});
+
+it("shows an error when the export fails", async () => {
+  vi.mocked(listPredictions).mockResolvedValue({ items: [row(1)], total: 1, limit: 10, offset: 0 });
+  vi.mocked(exportPredictionsCsv).mockRejectedValue(new ApiError(500, "Internal Server Error"));
+  render(<HistoryPage />);
+  await screen.findByText("tile_1.png");
+
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+
+  expect(await screen.findByText("Internal Server Error")).toBeDefined();
 });

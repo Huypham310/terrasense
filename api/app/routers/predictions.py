@@ -1,6 +1,9 @@
+import csv
+import io
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -116,6 +119,79 @@ def list_predictions(
         .offset(offset)
     ).all()
     return PredictionPage(items=items, total=total, limit=limit, offset=offset)
+
+
+CSV_COLUMNS = [
+    "id",
+    "filename",
+    "label",
+    "confidence",
+    "top_k",
+    "model_name",
+    "latency_ms",
+    "created_at",
+]
+
+
+def _csv_safe(value: str) -> str:
+    """Stop spreadsheet formula injection: Excel runs cells starting with = + - @."""
+    # filename do user upload nên không tin được, thêm dấu ' phía trước cho an toàn
+    if value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+def _csv_row(p: Prediction) -> list:
+    # top_k gộp thành "Forest:0.9123;River:0.0301" để một ô chứa được hết
+    top_k = ";".join(f"{s['label']}:{s['probability']:.4f}" for s in p.top_k)
+    created = p.created_at
+    if created.tzinfo is None:  # sqlite drops tzinfo, we always store UTC
+        created = created.replace(tzinfo=UTC)
+    return [
+        p.id,
+        _csv_safe(p.filename),
+        p.label,
+        f"{p.confidence:.4f}",
+        top_k,
+        p.model_name,
+        f"{p.latency_ms:.2f}",
+        created.isoformat(),
+    ]
+
+
+# NOTE: must be declared before "/predictions/{prediction_id}", otherwise the path
+# parameter would swallow "export.csv" and return 422
+@router.get("/predictions/export.csv", response_class=Response)
+def export_predictions_csv(
+    db: Annotated[Session, Depends(get_db)],
+    label: str | None = None,
+):
+    """Download the whole prediction history (newest first) as a CSV file.
+
+    Takes the same optional `label` filter as `/predictions`, but ignores paging:
+    the file always contains every matching row.
+    """
+    query = select(Prediction)
+    if label:
+        query = query.where(Prediction.label == label)
+    rows = db.scalars(query.order_by(Prediction.created_at.desc(), Prediction.id.desc()))
+
+    buf = io.StringIO()
+    # csv module lo việc quote dấu phẩy / ngoặc kép trong filename
+    writer = csv.writer(buf, lineterminator="\r\n")
+    writer.writerow(CSV_COLUMNS)
+    for p in rows:
+        writer.writerow(_csv_row(p))
+
+    stamp = datetime.now(UTC).strftime("%Y%m%d")
+    suffix = f"_{label}" if label and label.isalnum() else ""
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="terrasense_history{suffix}_{stamp}.csv"'
+        },
+    )
 
 
 @router.get("/predictions/{prediction_id}", response_model=PredictionOut)

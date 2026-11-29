@@ -48,7 +48,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+// Shared by request() and the CSV download: fetch + turn failures into ApiError.
+async function fetchOk(path: string, init?: RequestInit): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
@@ -62,6 +63,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const detail = typeof body?.detail === "string" ? body.detail : res.statusText;
     throw new ApiError(res.status, detail);
   }
+  return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetchOk(path, init);
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
@@ -86,6 +92,12 @@ export function listPredictions(params: { limit: number; offset: number; label?:
   return request<PredictionPage>(`/predictions?${query}`);
 }
 
+/** Whole history (all pages) as a CSV blob, optionally limited to one label. */
+export async function exportPredictionsCsv(label?: string): Promise<Blob> {
+  const query = label ? `?${new URLSearchParams({ label })}` : "";
+  const res = await fetchOk(`/predictions/export.csv${query}`);
+  return res.blob();
+}
 export function deletePrediction(id: number): Promise<void> {
   return request<void>(`/predictions/${id}`, { method: "DELETE" });
 }

@@ -11,7 +11,7 @@ Land-use classification for Sentinel-2 satellite imagery. TerraSense trains conv
 - **98.19% test accuracy** (macro F1 0.981) on 2,700 held-out EuroSAT tiles with a fine-tuned ResNet-18, vs 96.48% for a 289K-parameter CNN trained from scratch
 - **1.5 ms per tile on CPU** with ONNX Runtime, ~3x faster than PyTorch, with outputs matching within 1e-6
 - **API image without PyTorch**: inference only needs `onnxruntime`, the model ships as a [GitHub release](https://github.com/Huypham310/terrasense/releases/tag/model-v1)
-- **69 automated tests** across the training package (81% coverage), API (98%) and web app (71%), run by GitHub Actions on every push
+- **82 automated tests** across the training package (81% coverage), API (99%) and web app (77%), run by GitHub Actions on every push
 
 ## Architecture
 
@@ -99,7 +99,7 @@ npm run dev
 
 1. Open http://localhost:3000.
 2. Drop one or more satellite tiles (PNG/JPEG/TIFF/WebP, up to 16) on the upload box, or click one of the 10 sample tiles under it. A single tile shows the top-3 probabilities; several tiles call `/predict/batch` and render a results grid.
-3. **History** lists every prediction (filter by class, page through, delete rows).
+3. **History** lists every prediction (filter by class, page through, delete rows). **Export CSV** downloads every row matching the current filter, not just the visible page.
 4. **Stats** shows how many tiles were classified per class, average latency, and the model's test accuracy.
 5. The API is also usable on its own: interactive docs at http://localhost:8000/docs, or
 
@@ -222,9 +222,12 @@ uvicorn app.main:app --reload
 | POST | `/predict` | Classify one tile (multipart `file`), returns top-3 |
 | POST | `/predict/batch` | Classify up to 16 tiles in one call |
 | GET | `/predictions` | History, newest first (`limit`, `offset`, `label`) |
+| GET | `/predictions/export.csv` | Whole history as a CSV download (optional `label`, no paging) |
 | GET | `/predictions/{id}` | One prediction |
 | DELETE | `/predictions/{id}` | Delete a prediction |
 | GET | `/stats` | Counts and average confidence per label |
+
+The CSV export (`curl -OJ "http://localhost:8000/predictions/export.csv?label=Forest"`) has the columns `id, filename, label, confidence, top_k, model_name, latency_ms, created_at`, where `top_k` is packed as `Forest:0.9123;River:0.0301` and `created_at` is an ISO-8601 UTC timestamp. Filenames that start with `=`, `+`, `-` or `@` get a leading `'` so Excel doesn't run them as formulas.
 
 Uploads are limited to PNG/JPEG/TIFF/WebP and 5 MB (`415` / `413` otherwise); unreadable images return `422`. The database is SQLite by default and PostgreSQL via `TERRASENSE_DATABASE_URL`; see `api/.env.example` for all settings.
 
@@ -247,14 +250,14 @@ Set `NEXT_PUBLIC_API_URL` to point at a different API. Confidence tops out aroun
 | Part | Tests | Coverage | Command |
 | --- | --- | --- | --- |
 | `ml/` (pytest) | 23 | 81% | `cd ml && pytest --cov` |
-| `api/` (pytest) | 25 | 98% | `cd api && pytest --cov` |
-| `web/` (Vitest + Testing Library) | 21 | 71% lines | `cd web && npm run coverage` |
+| `api/` (pytest) | 31 | 99% | `cd api && pytest --cov` |
+| `web/` (Vitest + Testing Library) | 28 | 77% lines | `cd web && npm run coverage` |
 
 None of the tests need the real dataset or the trained model:
 
 - ML tests run the full train -> evaluate -> ONNX export pipeline on 200 random fake tiles, with MLflow and artifacts redirected to a temp dir.
 - API tests build a ~1 KB ONNX model on the fly (global average pool + linear layer) whose output is predictable from the tile's color, so the expected class is known.
-- Web tests mock the API client and cover the classify flow, error states, history paging/filtering, and delete.
+- Web tests mock the API client and cover the classify flow, error states, history paging/filtering, delete, and CSV export.
 
 GitHub Actions runs ruff/ESLint/tsc and all three suites on every push and pull request.
 
